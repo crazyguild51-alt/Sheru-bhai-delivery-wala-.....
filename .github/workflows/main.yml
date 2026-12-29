@@ -1,0 +1,60 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          shopt -s nullglob
+          game=(ParcelRiderCity-APK*.zip)
+          house=(ParcelRiderCity-House*.zip)
+          if [ ${#game[@]} -eq 0 ] || [ ${#house[@]} -eq 0 ]; then echo "Upload BOTH zips: ParcelRiderCity-APK.zip and ParcelRiderCity-House.zip. Files here:"; ls -la; exit 1; fi
+          unzip -o -q "${game[-1]}"
+          unzip -o -q "${house[-1]}"
+          for f in package.json www/house.js www/song1.mp3 www/song2.mp3 www/dialogue.mp3; do test -f "$f" || { echo "Missing $f - upload both NEW zips"; exit 1; }; done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Create Android project
+        run: |
+          npm install
+          rm -rf android
+          npx cap add android
+          python3 scripts/setup-android.py
+          npx cap sync android
+
+      - name: Build APK
+        run: |
+          mkdir -p "$HOME/.android"
+          cp debug.keystore "$HOME/.android/debug.keystore"
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../ParcelRiderCity.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ParcelRiderCity-apk
+          path: ParcelRiderCity.apk
+
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "apk-${{ github.run_number }}" ParcelRiderCity.apk --title "Parcel Rider City ${{ github.run_number }}" --notes "Android APK"
